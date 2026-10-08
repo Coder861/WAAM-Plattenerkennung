@@ -21,6 +21,7 @@ dist/
 .idea/
 *.code-workspace
 
+
 # Operating-system files
 .DS_Store
 Thumbs.db
@@ -45,3 +46,7 @@ desktop.ini
 
 # Local Rhino backup/autosave files
 *.3dmbak
+
+# Local Context files for Coding Agents
+/AGENTS.md
+/PROJECT_CONTEXT.md
