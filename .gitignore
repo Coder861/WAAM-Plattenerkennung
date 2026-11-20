@@ -50,3 +50,6 @@ desktop.ini
 # Local Context files for Coding Agents
 /AGENTS.md
 /PROJECT_CONTEXT.md
+
+# Regenerierbare 3D-Vorschau; Bibliotheksdefinitionen/Quelldateien bleiben versionierbar
+/clamping_library/cache/

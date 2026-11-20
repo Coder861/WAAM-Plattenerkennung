@@ -1,0 +1,146 @@
+{
+  "schema_version": 5,
+  "unit": "mm",
+  "rotation_convention": "Rz@Ry@Rx;degrees",
+  "motion_axis_frame": "CAD",
+  "marker_pose_origin": "carrier_contact_center",
+  "revision": "9edbadebad154f51bb60823832c38769",
+  "fixtures": [
+    {
+      "type_id": "0a16b7d797354e57b259aead543417bf",
+      "name": "Spannbock",
+      "notes": "",
+      "components": [
+        {
+          "component_id": "002c56480f184e198a34a827c06fc487",
+          "name": "Spannbock_Bock",
+          "parent_component_id": null,
+          "source": "geometries/8faeb0bc6daef1fc57f9286217944a65dbd8d12c5e0ca098e2a749ffa86f870c.step",
+          "source_sha256": "8faeb0bc6daef1fc57f9286217944a65dbd8d12c5e0ca098e2a749ffa86f870c",
+          "stl_unit": null,
+          "motion": null
+        },
+        {
+          "component_id": "b616826cbe3f44e7a521a3be9cc47bcc",
+          "name": "Spannbock_Spannbacke",
+          "parent_component_id": "002c56480f184e198a34a827c06fc487",
+          "source": "geometries/0de119226440fb76316818df89275b98fb59c8ad872153a08978922def4bb313.step",
+          "source_sha256": "0de119226440fb76316818df89275b98fb59c8ad872153a08978922def4bb313",
+          "stl_unit": null,
+          "motion": {
+            "axis": "Y",
+            "offset_mm": 0.0,
+            "minimum_mm": 0.0,
+            "maximum_mm": 130.0
+          }
+        }
+      ],
+      "reference_in_cad": {
+        "position_mm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation_deg": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "reference_component_id": "002c56480f184e198a34a827c06fc487",
+      "image_test": {
+        "enabled": true,
+        "mounting_surface": "support_plate_offset",
+        "offset_mm": 40.0
+      },
+      "derived_marker_height": {
+        "above_contact_mm": 64.0,
+        "marker_thickness_mm": 0.0,
+        "support_plate_top_z_woks_mm": 20.0,
+        "marker_center_z_woks_mm": 124.0,
+        "mounting_offset_mm": 40.0,
+        "requires_substrate_thickness": false
+      },
+      "marker": {
+        "dictionary": "DICT_5X5_100",
+        "marker_id": 60,
+        "width_mm": 22.5,
+        "thickness_mm": 0.0,
+        "pose_in_parent": {
+          "position_mm": [
+            0.0,
+            -95.0,
+            64.0
+          ],
+          "rotation_deg": [
+            0.0,
+            -0.0,
+            0.0
+          ]
+        },
+        "parent_component_id": "002c56480f184e198a34a827c06fc487"
+      }
+    },
+    {
+      "type_id": "353db0d65d18482787c9fbd775ed2ae0",
+      "name": "Spanneisen_normal",
+      "notes": "",
+      "components": [
+        {
+          "component_id": "3fcc53e07d6540c883b315153c9d90cd",
+          "name": "DIN6314_Spanneisen",
+          "parent_component_id": null,
+          "source": "geometries/1e1d6a516d12a0eb94a5709017414de86366064b86fe2063922165ef70614319.step",
+          "source_sha256": "1e1d6a516d12a0eb94a5709017414de86366064b86fe2063922165ef70614319",
+          "stl_unit": null,
+          "motion": null
+        }
+      ],
+      "reference_in_cad": {
+        "position_mm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation_deg": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "reference_component_id": null,
+      "image_test": {
+        "enabled": true,
+        "mounting_surface": "substrate",
+        "offset_mm": 0.0
+      },
+      "derived_marker_height": {
+        "above_contact_mm": 22.0,
+        "marker_thickness_mm": 0.0,
+        "support_plate_top_z_woks_mm": 20.0,
+        "marker_center_z_woks_mm": null,
+        "mounting_offset_mm": 0.0,
+        "requires_substrate_thickness": true
+      },
+      "marker": {
+        "dictionary": "DICT_5X5_100",
+        "marker_id": 61,
+        "width_mm": 22.5,
+        "thickness_mm": 0.0,
+        "pose_in_parent": {
+          "position_mm": [
+            0.0,
+            0.0,
+            22.0
+          ],
+          "rotation_deg": [
+            0.0,
+            -0.0,
+            180.0
+          ]
+        },
+        "parent_component_id": null
+      }
+    }
+  ]
+}

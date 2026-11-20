@@ -548,7 +548,7 @@ def update_calibration_ui():
 # Funktion zum sauberen Schließen der Anwendung
 def on_close():
     
-    global calib_cap, calibration_images
+    global root, calib_cap, calibration_images
 
     if calib_cap is not None:
         calib_cap.release()
@@ -556,6 +556,7 @@ def on_close():
 
     if root:
         root.destroy()
+        root = None
 
 def on_abort():
     cleanup_tmp_calibration()
@@ -571,6 +572,12 @@ def start_calibration_gui(cam_info=None, return_theme="light"):
     global capture_image_button, save_calibration_button
     global calibration_status_label, calibration_info_label
     global info_reproj_label, info_quality_label, file_path_label
+
+    # Bestehende Aufnahme und Kamerazuordnung bei erneutem Öffnen beibehalten.
+    if root is not None and root.winfo_exists():
+        root.deiconify()
+        root.lift()
+        return
 
     if cam_info is not None:
         calib_cam_id = cam_info.get("camera_id", None)

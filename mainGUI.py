@@ -9,6 +9,9 @@ import sv_ttk # Dark-Mode Theme für Tkinter
 import darkdetect # Erkennt ob Windows im Dark Mode ist
 from datetime import datetime # Funktionen für den Timestamp
 import json
+from concurrent.futures import Future
+from threading import Thread
+from clamping_launcher import launch_clamping_management
 
 ##### Kamerakalibrierung #####
 from cameraCalibration import (
@@ -18,6 +21,7 @@ from cameraCalibration import (
 ##### Vision Pipeline #####
 from visionPipeline import (
     runVisionPipeline,
+    runFixtureLibraryPreview,
     undistortFrame
 )
 
@@ -32,6 +36,7 @@ calibration_file = None # Pfad zur Kalibrierdatei
 camera_info = None # Dictionary wird später mit allen Kamerainfos gefüllt, die für die Kamerakalibrierung nötig sind
 current_full_frame = None # Aktuell aufgenommener Frame
 last_cad_data = None
+camera_settings_window = None
 DATA_OUTPUT_PATH = Path(__file__).parent / "data.json"
 
 # Kamera Parameter #
@@ -59,6 +64,9 @@ CAM_PARAMETER = [
 # Pipeline-Mode Variablen
 assisted_analyze_button = None
 auto_analyze_button = None
+library_preview_button = None
+library_preview_running = False
+library_report_window = None
 
 assisted_pipeline_icon = None
 auto_pipeline_icon = None
@@ -92,7 +100,7 @@ display_image_h = 0
 #################### TEMP ###################
 plate_thickness = 0.0 # in Milimeter
 
-USE_TEST_IMAGE = False 
+USE_TEST_IMAGE = True 
 TEST_IMAGE_PATH = Path(__file__).parent / "examples" / "auto_platte_spanneisen.png"
 TEST_CALIB_PATH = Path(__file__).parent / "EMEET_SmartCam_Nova_4k_3840x2160p_20260607_173908.npz"
 #auto_highcontrastplatte_spanneisen.png
@@ -461,6 +469,9 @@ def on_camera_selected(event=None):
 def capture_image():
     global current_full_frame, camera_info, calibration_file, last_cad_data
 
+    if library_preview_running:
+        return
+
     last_cad_data = None
     cad_button.config(state="disabled")
 
@@ -554,6 +565,10 @@ def capture_image():
         set_analyze_buttons_state("normal")
     else:
         set_analyze_buttons_state("disabled")
+        info_statusmsg.config(
+            text="Status: Bild aufgenommen, aber keine passende Kalibrierdatei vorhanden. "
+                 "Bitte die ausgewählte Kamera zuerst über ‚Starte Kamerakalibrierung‘ kalibrieren."
+        )
         print("Bild aufgenommen, aber keine Kalibrierdatei vorhanden.")
 
 def ask_plate_thickness():
@@ -575,6 +590,9 @@ def ask_plate_thickness():
 
 def startVisionPipeline(pipeline_mode, assisted_polygon_pixels=None, ask_thickness=True):
     global last_cad_data
+
+    if library_preview_running:
+        return
 
     if pipeline_mode not in ("auto", "assisted"):
         print(f"Unbekannter Pipeline-Modus: {pipeline_mode}")
@@ -648,11 +666,92 @@ def startVisionPipeline(pipeline_mode, assisted_polygon_pixels=None, ask_thickne
 
 
 def set_analyze_buttons_state(state):
+    if library_preview_running:
+        state = "disabled"
     if assisted_analyze_button is not None:
         assisted_analyze_button.config(state=state)
 
     if auto_analyze_button is not None:
         auto_analyze_button.config(state=state)
+    if library_preview_button is not None:
+        library_preview_button.config(state=state)
+
+
+def show_library_test_report(report):
+    global library_report_window
+    if library_report_window is None or not library_report_window.winfo_exists():
+        library_report_window = tk.Toplevel(root)
+        library_report_window.title("Spannmittelbibliothek – Bildprüfung, Schritt 6a")
+        library_report_window.geometry("820x520")
+        text = tk.Text(library_report_window, wrap="word", font=("Consolas", 10))
+        scroll = ttk.Scrollbar(library_report_window, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        text.pack(fill="both", expand=True)
+        library_report_window.report_text = text
+    text = library_report_window.report_text
+    text.config(state="normal")
+    text.delete("1.0", "end")
+    text.insert("1.0", report)
+    text.config(state="disabled")
+    library_report_window.deiconify()
+    library_report_window.lift()
+
+
+def start_library_image_test():
+    """Aufnahme/Definition einfrieren, CAD-Import im Worker, Tk nur im Hauptthread."""
+    global library_preview_running, last_cad_data
+    if library_preview_running:
+        return
+    if current_full_frame is None or camera_info is None or calibration_file is None:
+        messagebox.showinfo("Bibliotheksprüfung", "Zuerst ein Bild mit passender Kamerakalibrierung aufnehmen.")
+        return
+    if assisted_mode_active:
+        exit_assisted_polygon_mode()
+    if not ask_plate_thickness():
+        return
+    frame, info, calibration, thickness = current_full_frame.copy(), dict(camera_info), calibration_file, plate_thickness
+    last_cad_data = None
+    cad_button.config(state="disabled")
+    library_preview_running = True
+    controls = (capture_button, camera_combo, camRefreshButton, camCalibButton, camSettingsButton)
+    states = [(widget, str(widget.cget("state"))) for widget in controls]
+    for widget, _ in states:
+        widget.config(state="disabled")
+    set_analyze_buttons_state("disabled")
+    info_statusmsg.config(text="Status: Bibliotheksprüfung läuft – Marker und Modelle werden geladen …")
+    future = Future()
+
+    def work():
+        try:
+            future.set_result(runFixtureLibraryPreview(frame, info, calibration, thickness))
+        except Exception as exc:
+            future.set_exception(exc)
+
+    def poll():
+        global library_preview_running
+        if not future.done():
+            root.after(100, poll)
+            return
+        library_preview_running = False
+        for widget, state in states:
+            widget.config(state=state)
+        set_analyze_buttons_state("normal")
+        try:
+            processed, result = future.result()
+        except Exception as exc:
+            info_statusmsg.config(text="Status: Bibliotheksprüfung abgebrochen – Einstellungen bzw. Prüfhinweis kontrollieren.")
+            messagebox.showerror("Bibliotheksprüfung", str(exc))
+            return
+        update_preview_base_width()
+        set_display_frame(processed, reset_zoom=True, resize_window=True)
+        info_plattenerkennung.config(text="Platte: im Bibliotheks-Bildtest nicht ausgewertet")
+        info_spanneisen.config(text=f"Bibliotheksinstanzen: {result['clamp_count']}")
+        info_statusmsg.config(text="Status: " + result["status"])
+        show_library_test_report(result["report"])
+
+    Thread(target=work, daemon=True, name="clamping-image-test").start()
+    root.after(100, poll)
 
 def load_pipeline_button_icons(theme):
     global assisted_pipeline_icon, auto_pipeline_icon
@@ -1034,6 +1133,9 @@ def assisted_on_cancel(event=None):
 def start_assisted_polygon_mode():
     global assisted_mode_active, assisted_base_frame, assisted_polygon_points
 
+    if library_preview_running:
+        return
+
     calib_data = np.load(calibration_file) # Temporäres Laden der Kalibrierparameter
     assisted_base_frame = undistortFrame(current_full_frame, calib_data["camera_matrix"], calib_data["dist_coeffs"])
 
@@ -1109,6 +1211,45 @@ def exportCADandClose():
             f"CAD-Daten konnten nicht gespeichert werden:\n{e}"
         )
 
+def open_camera_settings():
+    global camera_settings_window
+
+    if camera_settings_window is not None and camera_settings_window.winfo_exists():
+        camera_settings_window.deiconify()
+        camera_settings_window.lift()
+        return
+
+    camera_settings_window = tk.Toplevel(root)
+    camera_settings_window.title("Kameraparameter")
+    camera_settings_window.geometry("600x400")
+
+
+def open_fixture_management():
+    try:
+        launch = launch_clamping_management()
+    except OSError as exc:
+        messagebox.showerror("Spannmittelverwaltung konnte nicht starten", str(exc), parent=root)
+        return
+
+    # Nur den frühen Start überwachen; Tkinter wartet nie auf den Editor.
+    # Der Editor darf auch nach Schließen des MainGUI weiterlaufen.
+    def check_start(remaining=75):
+        result = launch.process.poll()
+        if result is not None:
+            if result != 0:
+                messagebox.showerror(
+                    "Spannmittelverwaltung konnte nicht geöffnet werden",
+                    "Bitte die Projektumgebung und das Startprotokoll prüfen.\n\n"
+                    + launch.failure_details() + "\n\nProtokoll: " + launch.log_path,
+                    parent=root,
+                )
+            return
+        if remaining:
+            root.after(200, lambda: check_start(remaining - 1))
+
+    root.after(200, check_start)
+
+
 ########### Tkinter-Fenster ###########
 
 root = tk.Tk() # Erstellt Hauptfenster
@@ -1134,11 +1275,13 @@ load_pipeline_button_icons(app_theme)
 #### Main-Frame
 main_frame = ttk.Frame(root, padding=10)
 main_frame.pack(fill="both", expand=True) # fill="both" füllt das Fenster vertikal und horizontal, expand=True erlaubt, dass der Frame mitwachsen darf, wenn man die Größe des Fensters verändert
-# 2 Reihen: 1. gui_frame 2. CAD-Export 3. image_frame - image_frame wird erst sichtbar, wenn ein Bild angezeigt wird
+# 3 Reihen: Steuerung, CAD-Export/Spannmittel, Bildvorschau
 main_frame.rowconfigure(0, weight=0) # Steuerbereich bekommt weniger Platz
 main_frame.rowconfigure(1, weight=0)
 main_frame.rowconfigure(2, weight=1) # Steuerbereich bekommt mehr Platz
-main_frame.columnconfigure(0, weight=1) # 1 Spalte
+# Gemeinsame Spaltengruppe hält das Breitenverhältnis bei Größenänderungen bei 80:20.
+main_frame.columnconfigure(0, weight=4, uniform="main_columns")
+main_frame.columnconfigure(1, weight=1, uniform="main_columns")
 
 ### CAD-Import ###
 cad_frame = ttk.LabelFrame(main_frame, text="CAD-Import", padding=10)
@@ -1153,10 +1296,25 @@ cad_button = ttk.Button(
 )
 cad_button.pack()
 
+### Spannmittelverwaltung ###
+fixture_frame = ttk.LabelFrame(main_frame, text="Spannmittel", padding=10)
+fixture_frame.grid(row=1, column=1, sticky="nsew")
+
+fixture_button = ttk.Button(
+    fixture_frame,
+    text="Verwalten",
+    command=open_fixture_management
+)
+fixture_button.pack(fill="x")
+library_preview_button = ttk.Button(
+    fixture_frame, text="Bibliothek im\nBild prüfen", state="disabled", command=start_library_image_test
+)
+library_preview_button.pack(fill="x", pady=(4, 0))
+
 ### GUI-Frame - hier sind alles Einstellungen und Buttons drin
 # 2 Reihen, 2 Spalten - in jeden Quadranten kommt ein neuer Frame
 gui_frame = ttk.LabelFrame(main_frame, text="Steuerung", padding=10)
-gui_frame.grid(row=0, column=0, sticky="nsew")
+gui_frame.grid(row=0, column=0, columnspan=2, sticky="nsew")
 
 gui_frame.rowconfigure(0, weight=2)
 gui_frame.rowconfigure(1, weight=1)
@@ -1192,15 +1350,28 @@ camRefreshButton = ttk.Button(
 )
 camRefreshButton.grid(row=0, column=1, sticky="e", padx=(5, 0))
 
+# Kameraparameter und Kamerakalibrierung
+camera_actions_row = ttk.Frame(camconfig_frame)
+camera_actions_row.pack(fill="x", pady=(5, 0))
+camera_actions_row.columnconfigure(0, weight=0)
+camera_actions_row.columnconfigure(1, weight=1)
+
+camSettingsButton = ttk.Button(
+    camera_actions_row,
+    text="⚙",
+    width=3,
+    command=open_camera_settings
+)
+camSettingsButton.grid(row=0, column=0, sticky="ns", padx=(0, 5))
+
 # Kamerakalibrierung starten
 camCalibButton = ttk.Button(
-    camconfig_frame,
+    camera_actions_row,
     text="Starte Kamerakalibrierung",
-    width=25,
     state="disabled",
     command=open_calibration_gui
 )
-camCalibButton.pack(fill="x", pady=(5, 0))
+camCalibButton.grid(row=0, column=1, sticky="ew")
 
 ## Kamerainfos
 caminfo_frame = ttk.Frame(gui_frame, padding=10)
@@ -1273,7 +1444,7 @@ capture_button.grid(
 
 assisted_analyze_button = ttk.Button(
     button_frame,
-    text="Assistierter Modus",
+    text="Assistiert\n(Bestand)",
     image=assisted_pipeline_icon,
     compound="top",
     state="disabled",
@@ -1289,7 +1460,7 @@ assisted_analyze_button.grid(
 
 auto_analyze_button = ttk.Button(
     button_frame,
-    text="Auto Modus",
+    text="Auto\n(Bestand)",
     image=auto_pipeline_icon,
     compound="top",
     state="disabled",
@@ -1306,7 +1477,7 @@ auto_analyze_button.grid(
 ### Image-Frame - hier werden Bilder angezeigt
 
 image_frame = ttk.LabelFrame(main_frame, text="Bildvorschau", padding=10)
-image_frame.grid(row=2, column=0, sticky="nsew")
+image_frame.grid(row=2, column=0, columnspan=2, sticky="nsew")
 
 assist_hint_label = ttk.Label(
     image_frame,

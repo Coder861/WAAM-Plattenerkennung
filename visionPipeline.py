@@ -4,6 +4,7 @@ from pathlib import Path
 import os
 import time
 import matplotlib.pyplot as plt
+from workcell_geometry import SUPPORT_PLATE_TOP_Z_WOKS_M
 
 aruco = cv2.aruco
 
@@ -29,7 +30,7 @@ H_plane_to_image = None
 H_image_to_plane = None
 
 # Plate
-SPANNPLATTE_HEIGHT = 0.020 # 20mm dicke Aufspannplatte über dem Werkobjekt-KS
+SPANNPLATTE_HEIGHT = SUPPORT_PLATE_TOP_Z_WOKS_M # Bisheriger Wert unverändert: Spannplattenoberseite bei WOKS-Z = 0.020 m
 plate_thickness = 0.0 # in Milimeter
 plate_thickness_m = 0.0 # Umwandlung in Meter
 z_weld_surface = 0.0 # Die Höhe über dem Werkobjekt-KS auf dem die Ebene für die Homographie aufgespannt wird
@@ -1600,6 +1601,56 @@ def draw_point_coordinate_label(frame, u, v, point3d, point_name="P"):
         2, 
         cv2.LINE_AA
     )
+
+
+def runFixtureLibraryPreview(frame, camera_info, calibration_file, plate_mm, library_path=None):
+    """Schritt 6a: Bildtest mit Bibliotheksmodellen, ohne Masken-/CAD-Ausgabe.
+
+    Nutzt dieselbe Boardpose, WOKS-Definition und Kameramatrix wie der Bestand.
+    Der MainGUI-Worker läuft exklusiv gegenüber dessen Analysebedienung.
+    Temporäre globale Pose/Kalibrierung werden auch im Fehlerfall restauriert.
+    """
+    from clamping_image_test import (
+        camera_projection, detect_library_markers, draw_model_overlay,
+        load_definitions, result_text,
+    )
+
+    if frame is None or frame.ndim != 3 or frame.shape[2] != 3:
+        raise ValueError("Für den Bildtest wird eine aufgenommene BGR-Vollauflösung benötigt.")
+    height, width = frame.shape[:2]
+    if camera_info is None or (camera_info.get("resolution_width"), camera_info.get("resolution_height")) != (width, height):
+        raise ValueError("Aufnahmeauflösung und Kamerainformation stimmen nicht überein.")
+    path = Path(library_path) if library_path is not None else Path(__file__).parent / "clamping_library" / "library.json"
+    definitions, inactive, digest = load_definitions(path, plate_mm)
+    with np.load(calibration_file, allow_pickle=False) as calibration:
+        matrix = calibration["camera_matrix"].copy()
+        distortion = calibration["dist_coeffs"].copy()
+        if "resolution" in calibration:
+            resolution = str(calibration["resolution"].reshape(-1)[0])
+            if resolution != f"{width}x{height}":
+                raise ValueError(f"Kalibrierung für {resolution}, Aufnahme aber {width}x{height}. Keine automatische Skalierung.")
+    if matrix.shape != (3, 3) or not np.isfinite(matrix).all() or not np.isfinite(distortion).all() or matrix[0, 0] <= 0 or matrix[1, 1] <= 0:
+        raise ValueError("Ungültige intrinsische Kalibrierung.")
+    undistorted = cv2.undistort(frame, matrix, distortion)
+    names = ("camera_matrix", "dist_coeffs", "img_undistort", "charuco_rvec", "charuco_tvec")
+    previous = {name: globals()[name] for name in names}
+    try:
+        globals().update(camera_matrix=matrix, dist_coeffs=distortion, img_undistort=undistorted.copy(), charuco_rvec=None, charuco_tvec=None)
+        annotated = getCharucoPose()
+        # Marker auf dem sauberen entzerrten Bild erkennen, nicht auf Achsen/
+        # Beschriftungen. Keine Alt-ID-Tabelle und kein pauschaler Höhenfilter.
+        instances, unknown, rejected = detect_library_markers(undistorted, definitions, getWorkPlaneHomography)
+        projection = camera_projection(getWorkPlaneHomography)
+        output = draw_model_overlay(draw_work_axes(annotated), instances, definitions, projection, path.resolve().parent / "cache")
+        text = result_text(instances, inactive, unknown, rejected, digest)
+        text += (f"\n\nAufnahme: {width}x{height}; Kamera: {camera_info.get('camera_name', 'nicht angegeben')}"
+                 f"\nKalibrierdatei: {Path(calibration_file).name}"
+                 f"\nAufbaureferenz Spannplattenoberseite: {SPANNPLATTE_HEIGHT * 1000:g} mm WOKS-Z; Substratdicke: {plate_mm:g} mm.")
+        return output, {"instances": instances, "clamp_count": len(instances), "report": text,
+                        "library_digest": digest, "unknown_ids": unknown, "inactive_types": inactive,
+                        "status": f"Bibliotheks-Bildtest: {len(instances)} Instanz(en). Konturen und Höhen im Prüfbericht kontrollieren."}
+    finally:
+        globals().update(previous)
 
 
 def runVisionPipeline(frame, camera_info, calibration_file, plate_mm, pipeline_mode, assisted_polygon_pixels=None):
